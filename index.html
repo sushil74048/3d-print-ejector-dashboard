@@ -32,6 +32,7 @@
     &nbsp;|&nbsp; Device: <span class="dot" id="ddot"></span><span id="dtext">unknown</span></div>
   <div id="st">-</div>
   <div id="ev"></div>
+  <div id="note" style="display:none;margin-top:10px;padding:10px;border-radius:8px;font-size:14px"></div>
   <div class="pills">
     <span class="pill" id="pmode">mode -</span>
     <span class="pill" id="ppos">position -</span>
@@ -95,14 +96,15 @@ function connect(cfg){
     if(topic.endsWith('/online')){const on=t==='1';
       $('ddot').className='dot '+(on?'on':'off');$('dtext').textContent=on?'online':'OFFLINE';return;}
     let d;try{d=JSON.parse(t);}catch{return;}
-    let main;
-    if(d.mode==='FAULT') main='FAULT';
-    else if(d.mode==='EJECTING') main='Removing print...';
-    else if(d.mode==='AT_END') main='At END';
-    else if(d.mode==='RETURNING') main='Returning home...';
-    else if(d.timer) main='Removing print in '+fmt(d.remaining);
-    else main=d.moving?'Moving (manual)':'Idle';
-    $('st').textContent=main;
+    last=d;
+    // Live countdown: device ka remaining time lo, phone par har second khud ghatao
+    if(d.timer){
+      const newEnd=Date.now()+d.remaining*1000;
+      if(!endAt||Math.abs(newEnd-endAt)>1500) endAt=newEnd;   // chhote network delay par jump na ho
+      if(pending){pending=false;clearTimeout(pendTimer);
+        note('Timer is running on the device. You can close this page or go offline now.');}
+    } else { endAt=null; if($('note').textContent.startsWith('Timer is running')) note(''); }
+    render();
     $('ev').textContent=d.event+(d.rssi?`  (WiFi ${d.rssi} dBm)`:'');
     $('pmode').textContent='mode '+d.mode;
     $('pmode').className='pill'+(d.mode==='FAULT'?' bad':d.mode!=='IDLE'?' hot':'');
@@ -114,13 +116,38 @@ function connect(cfg){
   });
 }
 
-function send(o){if(!client||!client.connected){alert('Not connected to cloud');return;}
-  client.publish(base+'cmd',JSON.stringify(o),{qos:1});}
+let last=null, endAt=null, pending=false, pendTimer=null;
+function note(t,bad){const n=$('note');n.textContent=t;n.style.display=t?'block':'none';
+  n.style.background=bad?'#ffebee':'#e8f5e9';n.style.color=bad?'#b71c1c':'#1b5e20';}
+
+function render(){
+  const d=last; if(!d) return;
+  let main;
+  if(d.timer&&endAt){
+    const rem=Math.max(0,Math.round((endAt-Date.now())/1000));
+    main='Removing print in '+fmt(rem)+(d.mode==='FAULT'?' (TEST - motors off)':'');
+  }
+  else if(d.mode==='FAULT') main='FAULT';
+  else if(d.mode==='EJECTING') main='Removing print...';
+  else if(d.mode==='AT_END') main='At END';
+  else if(d.mode==='RETURNING') main='Returning home...';
+  else main=d.moving?'Moving (manual)':'Idle';
+  $('st').textContent=main;
+}
+setInterval(render,250);   // har second smooth countdown
+
+function send(o){if(!client||!client.connected){alert('Not connected to cloud');return false;}
+  client.publish(base+'cmd',JSON.stringify(o),{qos:1});return true;}
 
 function startTimer(){
   const sec=(+$('h').value)*3600+(+$('m').value)*60+(+$('s').value);
   if(sec<=0){alert('Set a time greater than 0');return;}
-  send({cmd:'start',sec});
+  if($('dtext').textContent!=='online'){note('Device is OFFLINE - command not sent. Check ESP32 power/WiFi.',true);return;}
+  if(!send({cmd:'start',sec}))return;
+  pending=true; note('Sending to device...');
+  clearTimeout(pendTimer);
+  pendTimer=setTimeout(()=>{if(pending){pending=false;
+    note('Device did not confirm the timer. Press START TIMER again.',true);}},6000);
 }
 
 let cfg={};try{cfg=JSON.parse(localStorage.getItem('ejectorCfg')||'{}');}catch(e){}
