@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Print Ejector</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:440px;margin:16px auto;padding:0 12px;background:#f4f6f8;color:#222}
+  .card{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px #0002}
+  h2{margin:0 0 10px;font-size:18px}
+  label{display:block;margin-top:10px;font-size:13px;color:#555}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  input{width:100%;padding:10px;font-size:17px;box-sizing:border-box;border:1px solid #ccc;border-radius:8px}
+  button{width:100%;padding:14px;font-size:16px;border:0;border-radius:8px;margin-top:10px;color:#fff;cursor:pointer}
+  .go{background:#2e7d32}.stop{background:#c62828}.blue{background:#1565c0}.gray{background:#607d8b}.amber{background:#ef6c00}
+  #st{font-size:24px;font-weight:700}#ev{color:#666;margin-top:6px;font-size:14px}
+  .pills{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .pill{padding:4px 10px;border-radius:12px;background:#eceff1;font-size:13px}
+  .pill.hot{background:#c8e6c9}.pill.bad{background:#ffcdd2}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#aaa;margin-right:6px}
+  .on{background:#2e7d32}.off{background:#c62828}
+  #conn{font-size:13px;color:#555;margin-bottom:8px}
+  details summary{cursor:pointer;font-weight:600}
+  #faultBtn{display:none}
+</style>
+</head>
+<body>
+
+<div class="card">
+  <div id="conn"><span class="dot" id="cdot"></span><span id="ctext">Not connected</span>
+    &nbsp;|&nbsp; Device: <span class="dot" id="ddot"></span><span id="dtext">unknown</span></div>
+  <div id="st">-</div>
+  <div id="ev"></div>
+  <div class="pills">
+    <span class="pill" id="pmode">mode -</span>
+    <span class="pill" id="ppos">position -</span>
+    <span class="pill" id="ptravel">travel -</span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Remove print after</h2>
+  <div class="row"><input id="h" type="number" min="0" value="0" aria-label="hours"><input id="m" type="number" min="0" max="59" value="5" aria-label="minutes"><input id="s" type="number" min="0" max="59" value="0" aria-label="seconds"></div>
+  <div class="row" style="font-size:12px;color:#777;margin-top:2px"><span>hours</span><span>minutes</span><span>seconds</span></div>
+  <button class="go" onclick="startTimer()">START TIMER</button>
+  <button class="stop" onclick="send({cmd:'stop'})">STOP / CANCEL</button>
+  <div class="row">
+    <button class="amber" onclick="if(confirm('Remove print now?'))send({cmd:'eject'})">EJECT NOW</button>
+    <button class="blue" onclick="send({cmd:'home'})">GO HOME</button>
+  </div>
+  <button class="gray" id="faultBtn" onclick="send({cmd:'clear'})">CLEAR FAULT</button>
+</div>
+
+<div class="card">
+  <details id="setup">
+    <summary>Connection settings</summary>
+    <label>HiveMQ cluster URL (without port)</label><input id="host" placeholder="xxxxxxxx.s1.eu.hivemq.cloud">
+    <label>Username</label><input id="user">
+    <label>Password</label><input id="pass" type="password">
+    <label>Device ID</label><input id="dev" value="ejector01">
+    <button class="gray" onclick="saveAndConnect()">SAVE &amp; CONNECT</button>
+    <p style="font-size:12px;color:#777">Saved only in this browser.</p>
+  </details>
+</div>
+
+<script>
+let client=null, base="", loaded=false;
+const $=id=>document.getElementById(id);
+const fmt=t=>{const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');};
+function setConn(ok,t){$('cdot').className='dot '+(ok?'on':'off');$('ctext').textContent=t;}
+
+function saveAndConnect(){
+  const cfg={host:$('host').value.trim(),user:$('user').value.trim(),pass:$('pass').value,dev:$('dev').value.trim()};
+  try{localStorage.setItem('ejectorCfg',JSON.stringify(cfg));}catch(e){}
+  connect(cfg);
+}
+
+function connect(cfg){
+  if(!cfg.host||!cfg.user){$('setup').open=true;setConn(false,'Enter connection settings');return;}
+  if(client)client.end(true);
+  base=`gotronix/ejector/${cfg.dev}/`;
+  setConn(false,'Connecting...');
+  client=mqtt.connect(`wss://${cfg.host}:8884/mqtt`,{username:cfg.user,password:cfg.pass,
+    clientId:'web_'+Math.random().toString(16).slice(2,10),reconnectPeriod:3000,connectTimeout:10000});
+  client.on('connect',()=>{setConn(true,'Cloud connected');$('setup').open=false;
+    client.subscribe([base+'status',base+'online']);send({cmd:'status'});});
+  client.on('reconnect',()=>setConn(false,'Reconnecting...'));
+  client.on('error',e=>setConn(false,'Error: '+e.message));
+  client.on('close',()=>setConn(false,'Disconnected'));
+  client.on('message',(topic,msg)=>{
+    const t=msg.toString();
+    if(topic.endsWith('/online')){const on=t==='1';
+      $('ddot').className='dot '+(on?'on':'off');$('dtext').textContent=on?'online':'OFFLINE';return;}
+    let d;try{d=JSON.parse(t);}catch{return;}
+    let main;
+    if(d.mode==='FAULT') main='FAULT';
+    else if(d.mode==='EJECTING') main='Removing print...';
+    else if(d.mode==='AT_END') main='At END';
+    else if(d.mode==='RETURNING') main='Returning home...';
+    else if(d.timer) main='Removing print in '+fmt(d.remaining);
+    else main=d.moving?'Moving (manual)':'Idle';
+    $('st').textContent=main;
+    $('ev').textContent=d.event+(d.rssi?`  (WiFi ${d.rssi} dBm)`:'');
+    $('pmode').textContent='mode '+d.mode;
+    $('pmode').className='pill'+(d.mode==='FAULT'?' bad':d.mode!=='IDLE'?' hot':'');
+    $('ppos').textContent='position '+d.pos;
+    $('ppos').className='pill'+(d.pos==='HOME'?' hot':d.pos==='BOTH?'?' bad':'');
+    $('ptravel').textContent='last travel '+d.lastTravel+' steps';
+    $('faultBtn').style.display=d.mode==='FAULT'?'block':'none';
+    if(!loaded){$('h').value=Math.floor(d.timerSec/3600);$('m').value=Math.floor(d.timerSec%3600/60);$('s').value=d.timerSec%60;loaded=true;}
+  });
+}
+
+function send(o){if(!client||!client.connected){alert('Not connected to cloud');return;}
+  client.publish(base+'cmd',JSON.stringify(o),{qos:1});}
+
+function startTimer(){
+  const sec=(+$('h').value)*3600+(+$('m').value)*60+(+$('s').value);
+  if(sec<=0){alert('Set a time greater than 0');return;}
+  send({cmd:'start',sec});
+}
+
+let cfg={};try{cfg=JSON.parse(localStorage.getItem('ejectorCfg')||'{}');}catch(e){}
+$('host').value=cfg.host||'';$('user').value=cfg.user||'';$('pass').value=cfg.pass||'';$('dev').value=cfg.dev||'ejector01';
+connect(cfg);
+</script>
+</body>
+</html>
