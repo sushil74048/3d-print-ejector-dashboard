@@ -55,7 +55,8 @@
 <div class="card">
   <details id="setup">
     <summary>Connection settings</summary>
-    <label>HiveMQ cluster URL (without port)</label><input id="host" placeholder="xxxxxxxx.s1.eu.hivemq.cloud">
+    <label>Broker address (without port)</label><input id="host" placeholder="xxxxxxxx.ala.asia-southeast1.emqxsl.com">
+    <label>WebSocket TLS port (EMQX: 8084, HiveMQ: 8884)</label><input id="port" type="number" value="8084">
     <label>Username</label><input id="user">
     <label>Password</label><input id="pass" type="password">
     <label>Device ID</label><input id="dev" value="ejector01">
@@ -71,7 +72,7 @@ const fmt=t=>{const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return h
 function setConn(ok,t){$('cdot').className='dot '+(ok?'on':'off');$('ctext').textContent=t;}
 
 function saveAndConnect(){
-  const cfg={host:$('host').value.trim(),user:$('user').value.trim(),pass:$('pass').value,dev:$('dev').value.trim()};
+  const cfg={host:$('host').value.trim(),port:+$('port').value||8084,user:$('user').value.trim(),pass:$('pass').value,dev:$('dev').value.trim()};
   try{localStorage.setItem('ejectorCfg',JSON.stringify(cfg));}catch(e){}
   connect(cfg);
 }
@@ -81,7 +82,7 @@ function connect(cfg){
   if(client)client.end(true);
   base=`gotronix/ejector/${cfg.dev}/`;
   setConn(false,'Connecting...');
-  client=mqtt.connect(`wss://${cfg.host}:8884/mqtt`,{username:cfg.user,password:cfg.pass,
+  client=mqtt.connect(`wss://${cfg.host}:${cfg.port||8084}/mqtt`,{username:cfg.user,password:cfg.pass,
     clientId:'web_'+Math.random().toString(16).slice(2,10),reconnectPeriod:3000,connectTimeout:10000});
   client.on('connect',()=>{setConn(true,'Cloud connected');$('setup').open=false;
     client.subscribe([base+'status',base+'online']);send({cmd:'status'});});
@@ -122,7 +123,7 @@ function startTimer(){
 }
 
 let cfg={};try{cfg=JSON.parse(localStorage.getItem('ejectorCfg')||'{}');}catch(e){}
-$('host').value=cfg.host||'';$('user').value=cfg.user||'';$('pass').value=cfg.pass||'';$('dev').value=cfg.dev||'ejector01';
+$('host').value=cfg.host||'';$('port').value=cfg.port||8084;$('user').value=cfg.user||'';$('pass').value=cfg.pass||'';$('dev').value=cfg.dev||'ejector01';
 connect(cfg);
 </script>
 </body>
