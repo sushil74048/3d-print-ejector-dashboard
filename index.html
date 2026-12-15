@@ -86,9 +86,10 @@ function connect(cfg){
     clientId:'web_'+Math.random().toString(16).slice(2,10),reconnectPeriod:3000,connectTimeout:10000});
   client.on('connect',()=>{setConn(true,'Cloud connected');$('setup').open=false;
     client.subscribe([base+'status',base+'online']);send({cmd:'status'});});
-  client.on('reconnect',()=>setConn(false,'Reconnecting...'));
-  client.on('error',e=>setConn(false,'Error: '+e.message));
-  client.on('close',()=>setConn(false,'Disconnected'));
+  let lastErr='';
+  client.on('reconnect',()=>setConn(false,'Reconnecting...'+(lastErr?' ('+lastErr+')':'')));
+  client.on('error',e=>{lastErr=e.message;setConn(false,'Error: '+e.message);});
+  client.on('close',()=>setConn(false,'Disconnected'+(lastErr?' ('+lastErr+')':` (check address/port ${cfg.port||8084})`)));
   client.on('message',(topic,msg)=>{
     const t=msg.toString();
     if(topic.endsWith('/online')){const on=t==='1';
